@@ -1,0 +1,69 @@
+html.col-resize {
+    cursor: col-resize;
+
+    body {
+        pointer-events: none;
+        user-select: none;
+    }
+}
+
+.resizable-table {
+    border-collapse: collapse;
+    border-spacing: 0;
+    inline-size: fit-content;
+    min-width: 100%;
+    table-layout: fixed;
+}
+
+.resizable-th {
+    position: relative;
+}
+
+.container {
+    overflow: auto;
+    position: relative;
+}
+
+.guide {
+    background-color: lightgray;
+    bottom: 0;
+    opacity: .4;
+    pointer-events: none;
+    position: absolute;
+    top: 0;
+    width: 2px;
+    z-index: 2;
+}
+
+.handle {
+    cursor: col-resize;
+    height: 100%;
+    opacity: .4;
+    padding: 0 4px;
+    position: absolute;
+    right: -5px;
+    top: 0;
+    width: 2px;
+    z-index: 1;
+
+    &:hover {
+        opacity: .8;
+    }
+
+    &:before {
+        background: lightgray;
+        content: '';
+        display: block;
+        height: 100%;
+        left: -1px;
+        position: relative;
+        width: 2px;
+    }
+}
+
+.nowrap {
+    text-overflow: ellipsis;
+    overflow: hidden;
+    white-space: nowrap;
+}
+
