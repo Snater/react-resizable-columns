@@ -68,6 +68,9 @@ export function useResizableColumns(
 
     const doubleClickDetectionTimeoutRef = useRef<number | null>(null);
     const isDoubleClickRef = useRef(false);
+    const didDragRef = useRef(false);
+    const columnIdsRef = useRef('');
+    const prevDefaultWidthsRef = useRef<Record<string, number | undefined>>({});
 
     const [containerWidthVersion, setContainerWidthVersion] = useState(0);
 
@@ -87,9 +90,42 @@ export function useResizableColumns(
         }
     }, []);
 
+    /**
+     * Only resets widths when the set of column IDs changes (columns added/removed), not when
+     * defaultWidth values change due to width persistence writes - that would undo overflow state.
+     *
+     * Re-initializes widths only when:
+     * - Column IDs change (columns added/removed), or
+     * - A column's defaultWidth goes from defined to undefined - this is the settings-reset case.
+     *
+     * Width persistence writes (defined -> defined) are ignored to preserve overflow state.
+     */
     useLayoutEffect(() => {
         if (!containerRef.current) {
             return;
+        }
+
+        const columnIds = columnDefinitions
+            .map(columnDefinition => columnDefinition.id)
+            .join('\0');
+
+        if (columnIds === columnIdsRef.current) {
+            const isReset = columnDefinitions.some(col => (
+                prevDefaultWidthsRef.current[col.id] !== undefined && col.defaultWidth === undefined
+            ));
+
+            prevDefaultWidthsRef.current = Object.fromEntries(
+                columnDefinitions.map(col => [col.id, col.defaultWidth])
+            );
+
+            if (!isReset) {
+                return;
+            }
+        } else {
+            columnIdsRef.current = columnIds;
+            prevDefaultWidthsRef.current = Object.fromEntries(
+                columnDefinitions.map(col => [col.id, col.defaultWidth])
+            );
         }
 
         const width = containerRef.current.offsetWidth;
@@ -121,6 +157,7 @@ export function useResizableColumns(
         thRef: RefObject<HTMLTableCellElement | null>,
         handle?: HTMLElement
     ) => {
+        didDragRef.current = true;
 
         if (handle) {
             document.documentElement.classList.add("col-resize");
@@ -134,10 +171,10 @@ export function useResizableColumns(
         }
 
         if (
-            !("clientX" in event && typeof event.clientX === "number") ||
-            !thRef.current ||
-            !containerRef.current ||
-            !guideRef.current
+            !("clientX" in event && typeof event.clientX === "number")
+            || !thRef.current
+            || !containerRef.current
+            || !guideRef.current
         ) {
             return;
         }
@@ -153,7 +190,7 @@ export function useResizableColumns(
         }
     }, [fullOptions.defaultMinWidth, getColumnDefinition]);
 
-    const updateWidth = useCallback((id: string, width: number, maxWidth?: number) => {
+    const updateWidth = useCallback((id: string, width: number) => {
         if (!containerRef.current) {
             return;
         }
@@ -161,19 +198,7 @@ export function useResizableColumns(
         const tableWidth = containerRef.current.getBoundingClientRect().width;
         const columnDefinition = getColumnDefinition(id);
         const columnMinWidth = columnDefinition?.minWidth ?? fullOptions.defaultMinWidth;
-        let newColumnWidth = width;
-
-        if (width < columnMinWidth) {
-            newColumnWidth = columnMinWidth;
-        } else if (maxWidth && width > maxWidth) {
-            newColumnWidth = maxWidth;
-        }
-
-        const anticipatedTableWidth = columnDefinitions.reduce((acc, colDef) => {
-            return acc + ((colDef.id === id) ? newColumnWidth : widths[colDef.id] ?? 0);
-        }, 0);
-
-        const overflow = anticipatedTableWidth - tableWidth;
+        const newColumnWidth = Math.max(width, columnMinWidth);
 
         const lastColumnDefinition = columnDefinitions[columnDefinitions.length - 1];
 
@@ -182,24 +207,27 @@ export function useResizableColumns(
             return;
         }
 
+        if (id === lastColumnDefinition.id) {
+            updateWidths({ [id]: newColumnWidth });
+            return;
+        }
+
         const lastColumnMinWidth = lastColumnDefinition.minWidth ?? fullOptions.defaultMinWidth;
-        const currentLastColumnWidth = widths[lastColumnDefinition.id] ?? 0;
 
-        // Simplification constraint: When there is no overflow of the columns out of the table
-        // container, the last column has "auto" width assigned. However, when there is overflow,
-        // also the last column needs to have a fixed width (to not collapse to 0 width). This
-        // constraint simplifies recalculating the column sizes at the cost of the last column
-        // being fixed to its minimum width when there is overflow.
-        const retainLastColumnsMinWidth = overflow > lastColumnMinWidth ||
-            currentLastColumnWidth - overflow < lastColumnMinWidth;
+        // Sum all non-last columns, substituting the new width for the resized column.
+        // Reading widths[lastCol] is intentionally avoided: in auto (non-overflow) mode its
+        // stored value is stale and does not reflect the actual rendered width.
+        const nonLastSum = columnDefinitions.slice(0, -1).reduce((acc, colDef) => {
+            return acc + (colDef.id === id ? newColumnWidth : (widths[colDef.id] ?? 0));
+        }, 0);
 
-        const lastColumnWidth = retainLastColumnsMinWidth
-            ? lastColumnMinWidth
-            : currentLastColumnWidth - overflow;
+        // Last column fills whatever remains; overflow is created when that remainder would fall
+        // below its minimum width.
+        const newLastColumnWidth = Math.max(tableWidth - nonLastSum, lastColumnMinWidth);
 
         updateWidths({
             [id]: newColumnWidth,
-            [lastColumnDefinition.id]: lastColumnWidth,
+            [lastColumnDefinition.id]: newLastColumnWidth,
         });
     }, [columnDefinitions, fullOptions.defaultMinWidth, getColumnDefinition, widths]);
 
@@ -207,6 +235,8 @@ export function useResizableColumns(
      * Detects double clicks.
      */
     const onResizeStart = useCallback(() => {
+        didDragRef.current = false;
+
         if (doubleClickDetectionTimeoutRef.current) {
             clearTimeout(doubleClickDetectionTimeoutRef.current);
             doubleClickDetectionTimeoutRef.current = null;
@@ -243,16 +273,18 @@ export function useResizableColumns(
         const minWidth = columnDefinition?.minWidth ?? fullOptions.defaultMinWidth;
 
         if (isDoubleClickRef.current) {
-            updateWidth(id, minWidth);
             isDoubleClickRef.current = false;
+            return updateWidth(id, minWidth);
+        }
+
+        if (!didDragRef.current) {
             return;
         }
 
         if (
-            !(event instanceof MouseEvent) ||
-            !thRef.current ||
-            !guideRef.current ||
-            !containerRef.current
+            !(event instanceof MouseEvent)
+            || !thRef.current
+            || !containerRef.current
         ) {
             return;
         }
@@ -262,13 +294,8 @@ export function useResizableColumns(
         const columnOffset = thRef.current.getBoundingClientRect().left;
         const spaceUsedBeforeColumn = columnOffset - containerOffset;
         const newWidth = cursorOffset - spaceUsedBeforeColumn;
-        const width = newWidth > minWidth ? newWidth : minWidth;
-        const tableWidth = containerRef.current.getBoundingClientRect().width;
-        const maxWidth = tableWidth - spaceUsedBeforeColumn;
 
-        updateWidth(id, width, maxWidth);
-
-        return width;
+        return updateWidth(id, newWidth);
     }, [fullOptions.defaultMinWidth, getColumnDefinition, updateWidth]);
 
     const columnWidths = useMemo(
@@ -285,8 +312,8 @@ export function useResizableColumns(
         const colGroupWidths = columnWidths.map((width) => `${width.toString()}px`);
 
         if (
-            columnWidths.length === 1 ||
-            sumColumnWidths <= containerRef.current.getBoundingClientRect().width
+            columnWidths.length === 1
+            || sumColumnWidths <= containerRef.current.getBoundingClientRect().width
         ) {
             colGroupWidths[colGroupWidths.length - 1] = "auto";
         }
@@ -294,10 +321,10 @@ export function useResizableColumns(
         // State depends on layout measurement, it cannot be computed during render.
         // eslint-disable-next-line react-hooks/set-state-in-effect
         setColGroupWidths(prev => {
-            const isSame =
-                prev &&
-                prev.length === colGroupWidths.length &&
-                prev.every((w, i) => w === colGroupWidths[i]);
+            const isSame = (
+                prev?.length === colGroupWidths.length
+                && prev.every((w, i) => w === colGroupWidths[i])
+            );
 
             return isSame ? prev : colGroupWidths;
         });
