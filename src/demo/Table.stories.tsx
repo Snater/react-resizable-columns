@@ -83,7 +83,6 @@ export const Resize: Story = {
         }
 
         const handle = canvas.getByLabelText("Resize column: Column 1");
-        const handleWidth = handle.getBoundingClientRect().width;
         const step = 50;
 
         const start = handle.getBoundingClientRect();
@@ -98,8 +97,92 @@ export const Resize: Story = {
 
         await waitFor(() => {
             expect(column.closest("th")?.getBoundingClientRect().width).toBeGreaterThan(
-                initialColumnWidth + step - handleWidth * 2
+                initialColumnWidth + step - 1
             );
+        });
+    },
+}
+
+export const ResizeToOverflow: Story = {
+    render: (args) => (
+        <WindowSpyWrapper>
+            <Table {...args} />
+        </WindowSpyWrapper>
+    ),
+    args: {
+        columnDefinitions: [
+            { id: "col1", title: "Column 1", defaultWidth: 100, minWidth: 50 },
+            { id: "col2", title: "C2", defaultWidth: 100, minWidth: 50 },
+            { id: "col3", title: "Column 3", minWidth: 50 },
+        ],
+    },
+    play: async ({ canvas, canvasElement, userEvent }) => {
+        await waitFor(() => {
+            const lastCol = canvasElement.querySelector('colgroup col:last-child') as HTMLElement;
+            expect(lastCol).not.toBeNull();
+            expect(lastCol.style.width).toBe('auto');
+        });
+
+        const col3Th = canvas.getByText("Column 3").closest("th");
+        if (!col3Th) throw new Error("Unable to detect col3 width");
+        const col3Width = col3Th.getBoundingClientRect().width;
+
+        const handle = canvas.getByLabelText("Resize column: C2");
+        const { left, width, top, height } = handle.getBoundingClientRect();
+        const x = left + width / 2;
+        const y = top + height / 2;
+
+        await userEvent.pointer([
+            { target: handle, coords: { x, y }, keys: "[MouseLeft>]" },
+            { coords: { x: x + col3Width - 50 + 1, y } },
+            { keys: "[/MouseLeft]" },
+        ]);
+
+        await waitFor(() => {
+            const lastCol = canvasElement.querySelector('colgroup col:last-child') as HTMLElement;
+            expect(lastCol.style.width).not.toBe('auto');
+        });
+    },
+}
+
+export const ResizeToNonOverflow: Story = {
+    render: (args) => (
+        <WindowSpyWrapper>
+            <Table {...args} />
+        </WindowSpyWrapper>
+    ),
+    args: {
+        columnDefinitions: [
+            { id: "col1", title: "Column 1", defaultWidth: 600, minWidth: 50 },
+            { id: "col2", title: "C2", defaultWidth: 600, minWidth: 50 },
+            { id: "col3", title: "Column 3", defaultWidth: 600, minWidth: 50 },
+        ],
+    },
+    play: async ({ canvas, canvasElement, userEvent }) => {
+        await waitFor(() => {
+            const lastCol = canvasElement.querySelector('colgroup col:last-child') as HTMLElement;
+            expect(lastCol).not.toBeNull();
+            expect(lastCol.style.width).not.toBe('auto');
+        });
+
+        const col1Th = canvas.getByText("Column 1").closest("th");
+        if (!col1Th) throw new Error("Unable to detect col1 width");
+        const col1Width = col1Th.getBoundingClientRect().width;
+
+        const handle = canvas.getByLabelText("Resize column: Column 1");
+        const { left, width, top, height } = handle.getBoundingClientRect();
+        const x = left + width / 2;
+        const y = top + height / 2;
+
+        await userEvent.pointer([
+            { target: handle, coords: { x, y }, keys: "[MouseLeft>]" },
+            { coords: { x: x - (col1Width - 50), y } },
+            { keys: "[/MouseLeft]" },
+        ]);
+
+        await waitFor(() => {
+            const lastCol = canvasElement.querySelector('colgroup col:last-child') as HTMLElement;
+            expect(lastCol.style.width).toBe('auto');
         });
     },
 }
@@ -114,7 +197,6 @@ export const ResizeWithKeys: Story = {
         }
 
         const handle = canvas.getByLabelText("Resize column: Column 1");
-        const handleWidth = handle.getBoundingClientRect().width;
 
         await userEvent.tab();
         expect(handle).toHaveFocus();
@@ -122,7 +204,7 @@ export const ResizeWithKeys: Story = {
 
         await waitFor(() => {
             expect(column.closest("th")?.getBoundingClientRect().width).toBeGreaterThan(
-                initialColumnWidth + 30 - handleWidth * 2
+                initialColumnWidth + 29
             );
         });
 
@@ -131,7 +213,7 @@ export const ResizeWithKeys: Story = {
 
         await waitFor(() => {
             expect(column.closest("th")?.getBoundingClientRect().width).toBeLessThan(
-                initialColumnWidth + handleWidth * 2
+                initialColumnWidth + 1
             );
         });
     },
